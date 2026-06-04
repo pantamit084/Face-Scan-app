@@ -1,0 +1,302 @@
+'use client';
+
+import React, { useRef, useEffect, useState, useCallback } from 'react';
+import { supabase } from '@/lib/supabase';
+import { useFaceApi } from '@/hooks/useFaceApi';
+import { Camera, CheckCircle, Loader2, UserCheck, Trash2, Clock, ShieldCheck, Play } from 'lucide-react';
+import { User } from '@/types';
+
+interface ScanHistory {
+  name: string;
+  time: string;
+  session: 'MORNING' | 'AFTERNOON' | 'CLOSED' | 'OVERTIME';
+}
+
+export default function FaceScanner() {
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const { isLoaded, faceapi } = useFaceApi();
+  
+  // States
+  const [status, setStatus] = useState('เตรียมพร้อม...');
+  const [isCameraOpen, setIsCameraOpen] = useState(false);
+  const [knownUsers, setKnownUsers] = useState<User[]>([]);
+  const [matchingUser, setMatchingUser] = useState<string | null>(null);
+  const [scanFeed, setScanFeed] = useState<ScanHistory[]>([]);
+  const [isProcessing, setIsProcessing] = useState(false);
+  const [adminOverride, setAdminOverride] = useState(false);
+  const [currentSession, setCurrentSession] = useState<'MORNING' | 'AFTERNOON' | 'CLOSED' | 'OVERTIME'>('MORNING');
+
+  // Load registered users
+  useEffect(() => {
+    const fetchUsers = async () => {
+      const { data } = await supabase.from('users').select('*');
+      if (data) {
+        const formatted = data.map(u => ({
+          ...u,
+          face_descriptor: typeof u.face_descriptor === 'string' 
+            ? JSON.parse(u.face_descriptor.replace('{', '[').replace('}', ']'))
+            : u.face_descriptor
+        }));
+        setKnownUsers(formatted);
+      }
+    };
+    fetchUsers();
+  }, []);
+
+  // Time-based Session Management
+  useEffect(() => {
+    const checkSession = () => {
+      if (adminOverride) {
+        setCurrentSession('OVERTIME');
+        return;
+      }
+      const now = new Date();
+      const hours = now.getHours();
+      const minutes = now.getMinutes();
+      const currentTime = hours * 60 + minutes;
+
+      if (currentTime <= 10 * 60) { // Before 10:00
+        setCurrentSession('MORNING');
+      } else if (currentTime >= 12 * 60 && currentTime <= 14 * 60) { // 12:00 - 14:00
+        setCurrentSession('AFTERNOON');
+      } else {
+        setCurrentSession('CLOSED');
+      }
+    };
+
+    const timer = setInterval(checkSession, 10000);
+    checkSession();
+    return () => clearInterval(timer);
+  }, [adminOverride]);
+
+  const startCamera = async () => {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ 
+        video: { facingMode: 'user', width: 1280, height: 720 } 
+      });
+      if (videoRef.current) {
+        videoRef.current.srcObject = stream;
+        setIsCameraOpen(true);
+        setStatus('เริ่มการสแกนอัตโนมัติ...');
+      }
+    } catch (err) {
+      console.error(err);
+      setStatus('ไม่สามารถเปิดกล้องได้');
+    }
+  };
+
+  const stopCamera = () => {
+    if (videoRef.current?.srcObject) {
+      const tracks = (videoRef.current.srcObject as MediaStream).getTracks();
+      tracks.forEach(t => t.stop());
+      videoRef.current.srcObject = null;
+      setIsCameraOpen(false);
+    }
+  };
+
+  const logAttendance = useCallback(async (userName: string) => {
+    if (isProcessing) return;
+    
+    // Anti-duplicate check (prevent same name in last 5 minutes)
+    const alreadyScanned = scanFeed.some(s => s.name === userName);
+    if (alreadyScanned) {
+      setStatus(`คุณ ${userName} สแกนไปแล้ว`);
+      return;
+    }
+
+    setIsProcessing(true);
+    setMatchingUser(userName);
+    
+    const now = new Date();
+    const timeStr = now.toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    const dateStr = now.toISOString().split('T')[0];
+
+    try {
+      await supabase.from('attendance').insert({
+        name: userName,
+        time: timeStr,
+        date: dateStr,
+        map_link: `Session: ${currentSession}`
+      });
+
+      // Update local feed
+      setScanFeed(prev => [{ name: userName, time: timeStr, session: currentSession }, ...prev].slice(0, 50));
+      
+      // Auto-clear success modal after 3 seconds
+      setTimeout(() => {
+        setMatchingUser(null);
+        setIsProcessing(false);
+        setStatus('เชิญคนถัดไปเข้าสแกน...');
+      }, 3000);
+
+    } catch (err) {
+      console.error(err);
+      setMatchingUser(null);
+      setIsProcessing(false);
+    }
+  }, [currentSession, scanFeed, isProcessing]);
+
+  // Main Detection Loop
+  useEffect(() => {
+    let interval: NodeJS.Timeout;
+    if (isCameraOpen && isLoaded && faceapi && !isProcessing && currentSession !== 'CLOSED') {
+      interval = setInterval(async () => {
+        if (!videoRef.current || videoRef.current.paused) return;
+
+        const detection = await faceapi.detectSingleFace(videoRef.current)
+          .withFaceLandmarks().withFaceDescriptor();
+
+        if (detection) {
+          let best = { name: 'Unknown', distance: 1.0 };
+          knownUsers.forEach(user => {
+            const descriptor = new Float32Array(user.face_descriptor);
+            const dist = faceapi.euclideanDistance(detection.descriptor, descriptor);
+            if (dist < best.distance) best = { name: user.name, distance: dist };
+          });
+
+          if (best.distance < 0.45) {
+            logAttendance(best.name);
+          } else {
+            setStatus('ไม่พบรายชื่อในระบบ');
+          }
+        } else {
+          setStatus('กรุณายืนหน้ากล้อง...');
+        }
+      }, 700);
+    }
+    return () => clearInterval(interval);
+  }, [isCameraOpen, isLoaded, isProcessing, knownUsers, faceapi, currentSession, logAttendance]);
+
+  return (
+    <div className="flex flex-col lg:flex-row gap-8 w-full max-w-7xl h-[80vh] animate-in fade-in duration-700">
+      
+      {/* LEFT: Scanner Section */}
+      <div className="flex-1 flex flex-col bg-slate-900/40 backdrop-blur-2xl rounded-[40px] border border-white/10 overflow-hidden relative shadow-2xl">
+        <div className="p-8 flex items-center justify-between bg-white/5 border-b border-white/5">
+          <div className="flex items-center gap-4">
+            <div className="w-12 h-12 bg-blue-600 rounded-2xl flex items-center justify-center shadow-lg shadow-blue-600/20">
+              <Camera className="text-white" />
+            </div>
+            <div>
+              <h2 className="text-2xl font-black tracking-tight text-white uppercase italic">Auto Scanner</h2>
+              <p className="text-xs text-slate-500 font-bold tracking-widest">{status}</p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-3">
+            <div className={`px-4 py-2 rounded-full border text-xs font-black flex items-center gap-2 ${
+              currentSession === 'CLOSED' ? 'bg-red-500/10 border-red-500/30 text-red-500' : 'bg-green-500/10 border-green-500/30 text-green-500'
+            }`}>
+              <Clock size={14} /> 
+              {currentSession === 'MORNING' ? 'รอบเช้า (ถึง 10:00)' : 
+               currentSession === 'AFTERNOON' ? 'รอบบ่าย (ถึง 14:00)' : 
+               currentSession === 'OVERTIME' ? 'ADMIN OVERRIDE' : 'ปิดรับสแกนอัตโนมัติ'}
+            </div>
+            
+            <button 
+              onClick={() => setAdminOverride(!adminOverride)}
+              className={`p-2.5 rounded-xl border transition-all ${adminOverride ? 'bg-orange-500 text-white border-orange-400' : 'bg-white/5 text-slate-400 border-white/10'}`}
+              title="Admin Override"
+            >
+              <ShieldCheck size={20} />
+            </button>
+          </div>
+        </div>
+
+        <div className="flex-1 relative bg-black">
+          <video ref={videoRef} autoPlay muted playsInline className="w-full h-full object-cover opacity-80" />
+          
+          {!isCameraOpen && (
+            <div className="absolute inset-0 flex items-center justify-center flex-col gap-6">
+              <div className="w-24 h-24 bg-blue-600/20 rounded-full flex items-center justify-center border border-blue-500/30 animate-pulse">
+                <Camera size={48} className="text-blue-400" />
+              </div>
+              <button onClick={startCamera} className="bg-blue-600 hover:bg-blue-500 text-white px-10 py-4 rounded-2xl font-black text-xl transition-all shadow-2xl flex items-center gap-3">
+                <Play size={24} fill="white" /> เริ่มต้นระบบสแกน
+              </button>
+            </div>
+          )}
+
+          {currentSession === 'CLOSED' && !adminOverride && isCameraOpen && (
+            <div className="absolute inset-0 bg-black/80 backdrop-blur-md flex items-center justify-center p-12 text-center">
+              <div>
+                <Clock size={80} className="text-red-500 mx-auto mb-6" />
+                <h3 className="text-3xl font-black text-white mb-2">อยู่นอกเวลาสแกนอัตโนมัติ</h3>
+                <p className="text-slate-400 max-w-md mx-auto">ขณะนี้หมดเวลาเช็คอินแล้ว กรุณาติดต่อผู้ดูแลระบบ (Admin) เพื่อขอสแกนล่วงเวลา</p>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {isCameraOpen && (
+          <div className="absolute bottom-8 left-8">
+             <button onClick={stopCamera} className="bg-slate-800/80 hover:bg-red-900/80 backdrop-blur-md text-white/60 hover:text-white px-6 py-3 rounded-xl text-xs font-bold transition-all border border-white/5">
+              หยุดระบบ
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* RIGHT: Feed Section */}
+      <div className="w-full lg:w-96 flex flex-col bg-slate-900/40 backdrop-blur-2xl rounded-[40px] border border-white/10 overflow-hidden shadow-2xl">
+        <div className="p-8 flex items-center justify-between bg-white/5 border-b border-white/5">
+          <div className="flex items-center gap-3">
+             <UserCheck className="text-green-400" />
+             <h3 className="font-black text-white tracking-tight uppercase">Recent Scan</h3>
+          </div>
+          <button onClick={() => setScanFeed([])} className="text-slate-500 hover:text-red-400 transition-colors">
+            <Trash2 size={18} />
+          </button>
+        </div>
+        
+        <div className="flex-1 overflow-y-auto p-6 space-y-3 custom-scrollbar">
+          {scanFeed.length === 0 ? (
+            <div className="h-full flex flex-col items-center justify-center text-slate-600 italic">
+               <Loader2 className="animate-spin mb-4 opacity-20" size={32} />
+               <p>ยังไม่มีข้อมูลสแกนในรอบนี้</p>
+            </div>
+          ) : (
+            scanFeed.map((scan, i) => (
+              <div key={i} className="flex items-center gap-4 p-4 bg-white/5 rounded-2xl border border-white/5 animate-in slide-in-from-right duration-500">
+                <div className="w-10 h-10 bg-green-500/20 rounded-full flex items-center justify-center text-green-400 font-bold shrink-0">
+                  {scan.name.charAt(0)}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="text-white font-bold truncate">{scan.name}</p>
+                  <p className="text-[10px] text-slate-500 font-medium">{scan.time} • {scan.session}</p>
+                </div>
+                <div className="text-green-500">
+                  <CheckCircle size={16} />
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+      </div>
+
+      {/* SUCCESS MODAL (Middle Large) */}
+      {matchingUser && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-xl animate-in fade-in duration-300">
+          <div className="bg-gradient-to-br from-slate-900 to-blue-950 p-12 rounded-[50px] border-4 border-blue-500/40 shadow-[0_0_100px_rgba(59,130,246,0.5)] text-center scale-110 animate-in zoom-in-95 duration-300">
+            <div className="w-32 h-32 bg-green-500 rounded-full flex items-center justify-center mx-auto mb-8 shadow-[0_0_50px_rgba(34,197,94,0.4)]">
+              <CheckCircle size={64} className="text-white" />
+            </div>
+            <h1 className="text-6xl font-black text-white mb-4 tracking-tighter">สแกนสำเร็จ</h1>
+            <p className="text-3xl text-blue-300 font-bold mb-2 tracking-tight">คุณ {matchingUser}</p>
+            <p className="text-xl text-slate-500 font-medium mb-12">เวลาบันทึก: {new Date().toLocaleTimeString('th-TH')}</p>
+            
+            <div className="pt-8 border-t border-white/10">
+              <p className="text-lg text-slate-400 animate-pulse">เชิญคนถัดไปเข้าสแกนในอีก 3 วินาที...</p>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <style jsx global>{`
+        .custom-scrollbar::-webkit-scrollbar { width: 4px; }
+        .custom-scrollbar::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.1); border-radius: 10px; }
+      `}</style>
+
+    </div>
+  );
+}

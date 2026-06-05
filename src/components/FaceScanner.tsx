@@ -3,8 +3,8 @@
 import React, { useRef, useEffect, useState, useCallback } from 'react';
 import { supabase } from '@/lib/supabase';
 import { useFaceApi } from '@/hooks/useFaceApi';
-import { Camera, CheckCircle, Loader2, UserCheck, Trash2, Clock, ShieldCheck, Play } from 'lucide-react';
-import { User } from '@/types';
+import { Camera, CheckCircle, Loader2, UserCheck, Trash2, Clock, ShieldCheck, Play, ShieldAlert, ArrowLeft } from 'lucide-react';
+import { User, Config } from '@/types';
 
 interface ScanHistory {
   name: string;
@@ -12,7 +12,11 @@ interface ScanHistory {
   session: 'MORNING' | 'AFTERNOON' | 'CLOSED' | 'OVERTIME';
 }
 
-export default function FaceScanner() {
+interface FaceScannerProps {
+  onBack?: () => void;
+}
+
+export default function FaceScanner({ onBack }: FaceScannerProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const { isLoaded, faceapi } = useFaceApi();
   
@@ -25,6 +29,57 @@ export default function FaceScanner() {
   const [isProcessing, setIsProcessing] = useState(false);
   const [adminOverride, setAdminOverride] = useState(false);
   const [currentSession, setCurrentSession] = useState<'MORNING' | 'AFTERNOON' | 'CLOSED' | 'OVERTIME'>('MORNING');
+  const [config, setConfig] = useState<Config | null>(null);
+  const [gpsError, setGpsError] = useState<string | null>(null);
+  const [userLocation, setUserLocation] = useState<{ lat: number; lng: number } | null>(null);
+
+  // Haversine calculation for GPS Distance
+  const getDistanceFromLatLonInKm = (lat1: number, lon1: number, lat2: number, lon2: number) => {
+    const R = 6371; // Radius of the earth in km
+    const dLat = (lat2 - lat1) * (Math.PI / 180);
+    const dLon = (lon2 - lon1) * (Math.PI / 180);
+    const a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+      Math.cos(lat1 * (Math.PI / 180)) * Math.cos(lat2 * (Math.PI / 180)) *
+      Math.sin(dLon / 2) * Math.sin(dLon / 2);
+    const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    return R * c;
+  };
+
+  // Load configuration and check GPS
+  useEffect(() => {
+    const initGPS = async () => {
+      const { data } = await supabase.from('config').select('*').eq('id', 1).single();
+      if (data) {
+        setConfig(data);
+        
+        if (!navigator.geolocation) {
+           setGpsError('เบราว์เซอร์ไม่รองรับ GPS');
+           return;
+        }
+        
+        setStatus('กำลังตรวจสอบพิกัด GPS...');
+        
+        navigator.geolocation.getCurrentPosition(
+          (position) => {
+            const { latitude, longitude } = position.coords;
+            setUserLocation({ lat: latitude, lng: longitude });
+            const dist = getDistanceFromLatLonInKm(latitude, longitude, data.target_lat, data.target_lng);
+            
+            if (dist > data.allowed_radius) {
+              setGpsError(`คุณอยู่นอกพื้นที่ที่กำหนด (ห่าง ${dist.toFixed(2)} กม.)`);
+            } else {
+              setStatus('พิกัดถูกต้อง พร้อมสแกนใบหน้า');
+            }
+          },
+          (error) => {
+            setGpsError('ไม่สามารถดึงตำแหน่งพิกัดได้ กรุณาเปิด Location Services');
+          },
+          { enableHighAccuracy: true }
+        );
+      }
+    };
+    initGPS();
+  }, []);
 
   // Load registered users
   useEffect(() => {
@@ -70,9 +125,10 @@ export default function FaceScanner() {
   }, [adminOverride]);
 
   const startCamera = async () => {
+    if (gpsError) return;
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ 
-        video: { facingMode: 'user', width: 1280, height: 720 } 
+        video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } } 
       });
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
@@ -116,6 +172,8 @@ export default function FaceScanner() {
         name: userName,
         time: timeStr,
         date: dateStr,
+        latitude: userLocation?.lat || null,
+        longitude: userLocation?.lng || null,
         map_link: `Session: ${currentSession}`
       });
 
@@ -134,7 +192,7 @@ export default function FaceScanner() {
       setMatchingUser(null);
       setIsProcessing(false);
     }
-  }, [currentSession, scanFeed, isProcessing]);
+  }, [currentSession, scanFeed, isProcessing, userLocation]);
 
   // Main Detection Loop
   useEffect(() => {
@@ -154,7 +212,9 @@ export default function FaceScanner() {
             if (dist < best.distance) best = { name: user.name, distance: dist };
           });
 
-          if (best.distance < 0.45) {
+          // Use strictness from DB or default to 0.45
+          const threshold = config?.strictness || 0.45;
+          if (best.distance < threshold) {
             logAttendance(best.name);
           } else {
             setStatus('ไม่พบรายชื่อในระบบ');
@@ -165,32 +225,58 @@ export default function FaceScanner() {
       }, 700);
     }
     return () => clearInterval(interval);
-  }, [isCameraOpen, isLoaded, isProcessing, knownUsers, faceapi, currentSession, logAttendance]);
+  }, [isCameraOpen, isLoaded, isProcessing, knownUsers, faceapi, currentSession, logAttendance, config]);
+
+  // GPS Error Overlay
+  if (gpsError) {
+    return (
+      <div className="min-h-screen flex flex-col items-center justify-center p-8 text-center bg-slate-950">
+        <div className="w-24 h-24 bg-red-500/20 rounded-full flex items-center justify-center mb-8 border border-red-500/40 animate-pulse">
+          <ShieldAlert size={48} className="text-red-500" />
+        </div>
+        <h2 className="text-3xl font-black text-white mb-4 tracking-tight">ไม่สามารถดำเนินการสแกนได้</h2>
+        <p className="text-red-400 text-lg mb-12 max-w-md mx-auto leading-relaxed">{gpsError}</p>
+        {onBack && (
+          <button 
+            onClick={onBack} 
+            className="flex items-center gap-2 px-10 py-4 bg-white/5 hover:bg-white/10 text-white rounded-2xl font-bold transition-all border border-white/10"
+          >
+            <ArrowLeft size={20} /> กลับไปหน้าหลัก
+          </button>
+        )}
+      </div>
+    );
+  }
 
   return (
-    <div className="flex flex-col lg:flex-row gap-8 w-full max-w-7xl h-[80vh] animate-in fade-in duration-700">
+    <div className="flex flex-col lg:flex-row gap-8 w-full max-w-7xl h-[85vh] lg:h-[80vh] animate-in fade-in duration-700 p-4 lg:p-0">
       
       {/* LEFT: Scanner Section */}
       <div className="flex-1 flex flex-col bg-slate-900/40 backdrop-blur-2xl rounded-[40px] border border-white/10 overflow-hidden relative shadow-2xl">
-        <div className="p-8 flex items-center justify-between bg-white/5 border-b border-white/5">
+        <div className="p-6 lg:p-8 flex items-center justify-between bg-white/5 border-b border-white/5">
           <div className="flex items-center gap-4">
             <div className="w-12 h-12 bg-blue-600 rounded-2xl flex items-center justify-center shadow-lg shadow-blue-600/20">
               <Camera className="text-white" />
             </div>
             <div>
-              <h2 className="text-2xl font-black tracking-tight text-white uppercase italic">Auto Scanner</h2>
-              <p className="text-xs text-slate-500 font-bold tracking-widest">{status}</p>
+              <h2 className="text-xl lg:text-2xl font-black tracking-tight text-white uppercase italic">Auto Scanner</h2>
+              <p className="text-[10px] text-slate-500 font-bold tracking-widest">{status}</p>
             </div>
           </div>
 
           <div className="flex items-center gap-3">
-            <div className={`px-4 py-2 rounded-full border text-xs font-black flex items-center gap-2 ${
+            <div className={`px-4 py-2 rounded-full border text-[10px] font-black flex items-center gap-2 ${
               currentSession === 'CLOSED' ? 'bg-red-500/10 border-red-500/30 text-red-500' : 'bg-green-500/10 border-green-500/30 text-green-500'
             }`}>
               <Clock size={14} /> 
-              {currentSession === 'MORNING' ? 'รอบเช้า (ถึง 10:00)' : 
-               currentSession === 'AFTERNOON' ? 'รอบบ่าย (ถึง 14:00)' : 
-               currentSession === 'OVERTIME' ? 'ADMIN OVERRIDE' : 'ปิดรับสแกนอัตโนมัติ'}
+              <span className="hidden sm:inline">
+                {currentSession === 'MORNING' ? 'รอบเช้า (ถึง 10:00)' : 
+                 currentSession === 'AFTERNOON' ? 'รอบบ่าย (ถึง 14:00)' : 
+                 currentSession === 'OVERTIME' ? 'ADMIN OVERRIDE' : 'ปิดรับสแกนอัตโนมัติ'}
+              </span>
+              <span className="sm:hidden">
+                 {currentSession}
+              </span>
             </div>
             
             <button 
@@ -207,13 +293,22 @@ export default function FaceScanner() {
           <video ref={videoRef} autoPlay muted playsInline className="w-full h-full object-cover opacity-80" />
           
           {!isCameraOpen && (
-            <div className="absolute inset-0 flex items-center justify-center flex-col gap-6">
+            <div className="absolute inset-0 flex items-center justify-center flex-col gap-6 p-6 text-center">
               <div className="w-24 h-24 bg-blue-600/20 rounded-full flex items-center justify-center border border-blue-500/30 animate-pulse">
                 <Camera size={48} className="text-blue-400" />
               </div>
-              <button onClick={startCamera} className="bg-blue-600 hover:bg-blue-500 text-white px-10 py-4 rounded-2xl font-black text-xl transition-all shadow-2xl flex items-center gap-3">
+              <button 
+                disabled={!!gpsError}
+                onClick={startCamera} 
+                className="bg-blue-600 hover:bg-blue-500 disabled:bg-slate-800 text-white px-10 py-5 rounded-3xl font-black text-xl lg:text-2xl transition-all shadow-2xl flex items-center gap-3 active:scale-95"
+              >
                 <Play size={24} fill="white" /> เริ่มต้นระบบสแกน
               </button>
+              {onBack && (
+                <button onClick={onBack} className="text-slate-500 text-sm font-bold hover:text-white transition-colors">
+                  ยกเลิกและกลับหน้าหลัก
+                </button>
+              )}
             </div>
           )}
 
@@ -229,16 +324,19 @@ export default function FaceScanner() {
         </div>
 
         {isCameraOpen && (
-          <div className="absolute bottom-8 left-8">
+          <div className="absolute bottom-8 left-8 right-8 flex justify-between items-center">
              <button onClick={stopCamera} className="bg-slate-800/80 hover:bg-red-900/80 backdrop-blur-md text-white/60 hover:text-white px-6 py-3 rounded-xl text-xs font-bold transition-all border border-white/5">
               หยุดระบบ
             </button>
+            <div className="bg-blue-600/20 backdrop-blur-md border border-blue-500/30 px-4 py-2 rounded-full text-[10px] font-black text-blue-400 uppercase tracking-widest animate-pulse">
+               Scanning...
+            </div>
           </div>
         )}
       </div>
 
-      {/* RIGHT: Feed Section */}
-      <div className="w-full lg:w-96 flex flex-col bg-slate-900/40 backdrop-blur-2xl rounded-[40px] border border-white/10 overflow-hidden shadow-2xl">
+      {/* RIGHT: Feed Section (Desktop only or scroll below on mobile) */}
+      <div className="hidden lg:flex w-full lg:w-96 flex-col bg-slate-900/40 backdrop-blur-2xl rounded-[40px] border border-white/10 overflow-hidden shadow-2xl">
         <div className="p-8 flex items-center justify-between bg-white/5 border-b border-white/5">
           <div className="flex items-center gap-3">
              <UserCheck className="text-green-400" />
@@ -276,17 +374,18 @@ export default function FaceScanner() {
 
       {/* SUCCESS MODAL (Middle Large) */}
       {matchingUser && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-xl animate-in fade-in duration-300">
-          <div className="bg-gradient-to-br from-slate-900 to-blue-950 p-12 rounded-[50px] border-4 border-blue-500/40 shadow-[0_0_100px_rgba(59,130,246,0.5)] text-center scale-110 animate-in zoom-in-95 duration-300">
-            <div className="w-32 h-32 bg-green-500 rounded-full flex items-center justify-center mx-auto mb-8 shadow-[0_0_50px_rgba(34,197,94,0.4)]">
-              <CheckCircle size={64} className="text-white" />
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-xl animate-in fade-in duration-300 p-6">
+          <div className="bg-gradient-to-br from-slate-900 to-blue-950 p-8 lg:p-12 rounded-[40px] lg:rounded-[50px] border-4 border-blue-500/40 shadow-[0_0_100px_rgba(59,130,246,0.5)] text-center scale-100 lg:scale-110 animate-in zoom-in-95 duration-300 w-full max-w-lg">
+            <div className="w-24 h-24 lg:w-32 lg:h-32 bg-green-500 rounded-full flex items-center justify-center mx-auto mb-8 shadow-[0_0_50px_rgba(34,197,94,0.4)]">
+              <CheckCircle size={48} className="text-white lg:hidden" />
+              <CheckCircle size={64} className="text-white hidden lg:block" />
             </div>
-            <h1 className="text-6xl font-black text-white mb-4 tracking-tighter">สแกนสำเร็จ</h1>
-            <p className="text-3xl text-blue-300 font-bold mb-2 tracking-tight">คุณ {matchingUser}</p>
-            <p className="text-xl text-slate-500 font-medium mb-12">เวลาบันทึก: {new Date().toLocaleTimeString('th-TH')}</p>
+            <h1 className="text-4xl lg:text-6xl font-black text-white mb-4 tracking-tighter uppercase">สแกนสำเร็จ</h1>
+            <p className="text-2xl lg:text-3xl text-blue-300 font-bold mb-2 tracking-tight">คุณ {matchingUser}</p>
+            <p className="text-lg lg:text-xl text-slate-500 font-medium mb-12">เวลาบันทึก: {new Date().toLocaleTimeString('th-TH')}</p>
             
             <div className="pt-8 border-t border-white/10">
-              <p className="text-lg text-slate-400 animate-pulse">เชิญคนถัดไปเข้าสแกนในอีก 3 วินาที...</p>
+              <p className="text-sm lg:text-lg text-slate-400 animate-pulse font-bold tracking-widest uppercase">Next person in 3s...</p>
             </div>
           </div>
         </div>

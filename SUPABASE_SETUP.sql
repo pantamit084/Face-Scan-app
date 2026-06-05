@@ -28,6 +28,7 @@ create table if not exists config (
   target_lat float8 default 0,
   target_lng float8 default 0,
   allowed_radius float8 default 0.5, -- in KM
+  strictness float8 default 0.45, -- Lower = stricter
   check (id = 1)
 );
 

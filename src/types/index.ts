@@ -22,4 +22,5 @@ export interface Config {
   target_lat: number;
   target_lng: number;
   allowed_radius: number;
+  strictness: number;
 }

@@ -10,7 +10,8 @@ export default function ConfigPanel() {
     id: 1,
     target_lat: 0,
     target_lng: 0,
-    allowed_radius: 0.5
+    allowed_radius: 0.1,
+    strictness: 0.3
   });
   const [isSaving, setIsSaving] = useState(false);
 

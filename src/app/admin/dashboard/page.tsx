@@ -142,9 +142,10 @@ export default function DashboardPage() {
                   paddingAngle={8} 
                   dataKey="value"
                   stroke="none"
+                  cornerRadius={10}
                 >
                   {morningChart.map((entry, index) => (
-                    <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} cornerRadius={10} />
+                    <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
                   ))}
                 </Pie>
                 <Tooltip 
@@ -182,12 +183,12 @@ export default function DashboardPage() {
                   paddingAngle={8} 
                   dataKey="value"
                   stroke="none"
+                  cornerRadius={10}
                 >
                   {afternoonChart.map((entry, index) => (
                     <Cell 
                       key={`cell-${index}`} 
                       fill={index === 0 ? '#f59e0b' : '#f1f5f9'} 
-                      cornerRadius={10} 
                     />
                   ))}
                 </Pie>

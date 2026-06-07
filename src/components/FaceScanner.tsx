@@ -81,7 +81,7 @@ export default function FaceScanner({ onBack }: FaceScannerProps) {
     initGPS();
   }, []);
 
-  // Load registered users
+  // Load registered users and today's scans
   useEffect(() => {
     const fetchUsers = async () => {
       const { data } = await supabase.from('users').select('*');
@@ -95,7 +95,28 @@ export default function FaceScanner({ onBack }: FaceScannerProps) {
         setKnownUsers(formatted);
       }
     };
+
+    const fetchTodayScans = async () => {
+      const today = new Intl.DateTimeFormat('fr-CA', { timeZone: 'Asia/Bangkok' }).format(new Date());
+      const { data, error } = await supabase
+        .from('attendance')
+        .select('name, time, map_link')
+        .eq('date', today)
+        .order('created_at', { ascending: false })
+        .limit(20);
+      
+      if (data && !error) {
+        const formattedScans: ScanHistory[] = data.map(item => ({
+          name: item.name,
+          time: item.time,
+          session: (item.map_link?.replace('Session: ', '') as any) || 'MORNING'
+        }));
+        setScanFeed(formattedScans);
+      }
+    };
+
     fetchUsers();
+    fetchTodayScans();
   }, []);
 
   // Time-based Session Management
@@ -110,9 +131,9 @@ export default function FaceScanner({ onBack }: FaceScannerProps) {
       const minutes = now.getMinutes();
       const currentTime = hours * 60 + minutes;
 
-      if (currentTime <= 10 * 60) { // Before 10:00
+      if (currentTime >= 7 * 60 && currentTime <= 10 * 60) { // 07:00 - 10:00
         setCurrentSession('MORNING');
-      } else if (currentTime >= 12 * 60 && currentTime <= 14 * 60) { // 12:00 - 14:00
+      } else if (currentTime >= 12 * 60 + 45 && currentTime <= 14 * 60 + 30) { // 12:45 - 14:30
         setCurrentSession('AFTERNOON');
       } else {
         setCurrentSession('CLOSED');
@@ -249,10 +270,10 @@ export default function FaceScanner({ onBack }: FaceScannerProps) {
   }
 
   return (
-    <div className="flex flex-col lg:flex-row gap-8 w-full max-w-7xl h-[85vh] lg:h-[80vh] animate-in fade-in duration-700 p-4 lg:p-0">
+    <div className="flex flex-col lg:flex-row gap-8 w-full max-w-7xl lg:h-[80vh] animate-in fade-in duration-700 p-4 lg:p-0">
       
       {/* LEFT: Scanner Section */}
-      <div className="flex-1 flex flex-col bg-slate-900/40 backdrop-blur-2xl rounded-[40px] border border-white/10 overflow-hidden relative shadow-2xl">
+      <div className="flex-1 flex flex-col bg-slate-900/40 backdrop-blur-2xl rounded-[40px] border border-white/10 overflow-hidden relative shadow-2xl h-[60vh] lg:h-auto">
         <div className="p-6 lg:p-8 flex items-center justify-between bg-white/5 border-b border-white/5">
           <div className="flex items-center gap-4">
             <div className="w-12 h-12 bg-blue-600 rounded-2xl flex items-center justify-center shadow-lg shadow-blue-600/20">
@@ -270,8 +291,8 @@ export default function FaceScanner({ onBack }: FaceScannerProps) {
             }`}>
               <Clock size={14} /> 
               <span className="hidden sm:inline">
-                {currentSession === 'MORNING' ? 'รอบเช้า (ถึง 10:00)' : 
-                 currentSession === 'AFTERNOON' ? 'รอบบ่าย (ถึง 14:00)' : 
+                {currentSession === 'MORNING' ? 'รอบเช้า (07:00 - 10:00)' : 
+                 currentSession === 'AFTERNOON' ? 'รอบบ่าย (12:45 - 14:30)' : 
                  currentSession === 'OVERTIME' ? 'ADMIN OVERRIDE' : 'ปิดรับสแกนอัตโนมัติ'}
               </span>
               <span className="sm:hidden">
@@ -335,8 +356,8 @@ export default function FaceScanner({ onBack }: FaceScannerProps) {
         )}
       </div>
 
-      {/* RIGHT: Feed Section (Desktop only or scroll below on mobile) */}
-      <div className="hidden lg:flex w-full lg:w-96 flex-col bg-slate-900/40 backdrop-blur-2xl rounded-[40px] border border-white/10 overflow-hidden shadow-2xl">
+      {/* RIGHT: Feed Section (Visible on all screens) */}
+      <div className="flex w-full lg:w-96 flex-col bg-slate-900/40 backdrop-blur-2xl rounded-[40px] border border-white/10 overflow-hidden shadow-2xl h-[40vh] lg:h-auto">
         <div className="p-8 flex items-center justify-between bg-white/5 border-b border-white/5">
           <div className="flex items-center gap-3">
              <UserCheck className="text-green-400" />

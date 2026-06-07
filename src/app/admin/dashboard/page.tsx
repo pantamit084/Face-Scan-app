@@ -4,6 +4,7 @@ import React, { useEffect, useState } from 'react';
 import { supabase } from '@/lib/supabase';
 import { PieChart, Pie, Cell, Tooltip, Legend, ResponsiveContainer } from 'recharts';
 import { Users, Clock, CheckCircle, XCircle } from 'lucide-react';
+import ReportTester from '@/components/ReportTester';
 
 export default function DashboardPage() {
   const [data, setData] = useState({
@@ -210,6 +211,10 @@ export default function DashboardPage() {
             </div>
           </div>
         </div>
+      </div>
+
+      <div className="mt-10">
+        <ReportTester />
       </div>
     </div>
   );

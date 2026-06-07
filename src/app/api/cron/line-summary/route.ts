@@ -7,9 +7,15 @@ export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
-  const period = searchParams.get("period") as "morning" | "afternoon";
+  const period = searchParams.get("period") as "morning" | "afternoon" | "test";
+  const authHeader = req.headers.get('authorization');
 
-  if (period !== "morning" && period !== "afternoon") {
+  // Verify CRON_SECRET if it exists
+  if (process.env.CRON_SECRET && authHeader !== `Bearer ${process.env.CRON_SECRET}`) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
+  if (period !== "morning" && period !== "afternoon" && period !== "test") {
     return NextResponse.json({ error: "Invalid period" }, { status: 400 });
   }
 
@@ -24,12 +30,13 @@ export async function GET(req: NextRequest) {
       .order("time", { ascending: true });
 
     if (period === "morning") {
-      // Fetch all records before 10:01 AM
-      query = query.lt("time", "10:01");
-    } else {
-      // Fetch all records between 10:01 AM and 02:01 PM
-      query = query.gte("time", "10:01").lt("time", "14:01");
+      // Fetch all records between 07:00 AM and 10:00 AM
+      query = query.gte("time", "07:00").lte("time", "10:00");
+    } else if (period === "afternoon") {
+      // Fetch all records between 12:45 PM and 14:30 PM
+      query = query.gte("time", "12:45").lte("time", "14:30");
     }
+    // If period is 'test', it will fetch all records for today because no additional filters are applied
 
     const { data, error } = await query;
 

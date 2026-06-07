@@ -1,6 +1,6 @@
 import { Attendance } from "@/types";
 
-const CHANNEL_ACCESS_TOKEN = process.env.Channel_access_token;
+const CHANNEL_ACCESS_TOKEN = process.env.LINE_CHANNEL_ACCESS_TOKEN;
 const GROUP_CHAT_ID = process.env.Group_chat_id;
 
 export async function sendLineSummary(attendances: Attendance[], period: "morning" | "afternoon") {

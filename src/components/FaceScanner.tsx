@@ -164,8 +164,8 @@ export default function FaceScanner({ onBack }: FaceScannerProps) {
     setMatchingUser(userName);
     
     const now = new Date();
-    const timeStr = now.toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-    const dateStr = now.toISOString().split('T')[0];
+    const timeStr = now.toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit', second: '2-digit', timeZone: 'Asia/Bangkok' });
+    const dateStr = new Intl.DateTimeFormat('fr-CA', { timeZone: 'Asia/Bangkok' }).format(now);
 
     try {
       await supabase.from('attendance').insert({
@@ -290,7 +290,7 @@ export default function FaceScanner({ onBack }: FaceScannerProps) {
         </div>
 
         <div className="flex-1 relative bg-black">
-          <video ref={videoRef} autoPlay muted playsInline className="w-full h-full object-cover opacity-80" />
+          <video ref={videoRef} autoPlay muted playsInline className="w-full h-full object-cover opacity-80" style={{ transform: 'scaleX(-1)' }} />
           
           {!isCameraOpen && (
             <div className="absolute inset-0 flex items-center justify-center flex-col gap-6 p-6 text-center">

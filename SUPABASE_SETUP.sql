@@ -44,7 +44,7 @@ alter table config enable row level security;
 
 -- 6. Create Policies (Public Access for Demo/Dev)
 create policy "Public Access Users" on users for all using (true) with check (true);
-create policy "Public Access Attendance" on attendance for insert with check (true);
+create policy "Public Access Attendance" on attendance for all using (true) with check (true);
 create policy "Public Access Config" on config for all using (true) with check (true);
 
 -- 7. Match face function

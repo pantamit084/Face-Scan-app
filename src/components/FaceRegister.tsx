@@ -90,7 +90,7 @@ export default function FaceRegister() {
       </div>
 
       <div className="relative w-full aspect-square bg-black rounded-2xl overflow-hidden mb-6 border-2 border-white/5">
-        <video ref={videoRef} autoPlay muted className="w-full h-full object-cover" />
+        <video ref={videoRef} autoPlay muted className="w-full h-full object-cover" style={{ transform: 'scaleX(-1)' }} />
         
         {!isCameraOpen && (
           <div className="absolute inset-0 flex items-center justify-center bg-slate-800">

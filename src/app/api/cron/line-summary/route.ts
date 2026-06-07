@@ -57,7 +57,8 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    await sendLineSummary(uniqueAttendances, period);
+    const summaryPeriod: "morning" | "afternoon" = period === "afternoon" ? "afternoon" : "morning";
+    await sendLineSummary(uniqueAttendances, summaryPeriod);
 
     return NextResponse.json({
       success: true,

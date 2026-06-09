@@ -174,32 +174,56 @@ export default function FaceScanner({ onBack }: FaceScannerProps) {
   const logAttendance = useCallback(async (userName: string) => {
     if (isProcessing) return;
     
-    // Anti-duplicate check (prevent same name in last 5 minutes)
-    const alreadyScanned = scanFeed.some(s => s.name === userName);
-    if (alreadyScanned) {
-      setStatus(`คุณ ${userName} สแกนไปแล้ว`);
+    // 1. Local UI Check (Fast)
+    // Check if name already exists in the current session's feed
+    const alreadyScannedLocally = scanFeed.some(s => s.name === userName && s.session === currentSession);
+    if (alreadyScannedLocally) {
+      setStatus(`คุณ ${userName} สแกน${currentSession === 'MORNING' ? 'รอบเช้า' : 'รอบบ่าย'}ไปแล้ว`);
       return;
     }
 
     setIsProcessing(true);
     setMatchingUser(userName);
+    setStatus('กำลังตรวจสอบข้อมูลซ้ำ...');
     
     const now = new Date();
     const timeStr = now.toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit', second: '2-digit', timeZone: 'Asia/Bangkok' });
     const dateStr = new Intl.DateTimeFormat('fr-CA', { timeZone: 'Asia/Bangkok' }).format(now);
+    const sessionStr = `Session: ${currentSession}`;
 
     try {
+      // 2. Database Double Check (Secure)
+      const { data: existing, error: checkError } = await supabase
+        .from('attendance')
+        .select('id')
+        .eq('name', userName)
+        .eq('date', dateStr)
+        .eq('map_link', sessionStr)
+        .maybeSingle();
+
+      if (existing) {
+        setStatus(`พบข้อมูลการสแกนของ ${userName} ในระบบแล้ว`);
+        setTimeout(() => {
+          setMatchingUser(null);
+          setIsProcessing(false);
+          setStatus('เชิญคนถัดไปเข้าสแกน...');
+        }, 2000);
+        return;
+      }
+
+      // 3. Insert new record
       await supabase.from('attendance').insert({
         name: userName,
         time: timeStr,
         date: dateStr,
         latitude: userLocation?.lat || null,
         longitude: userLocation?.lng || null,
-        map_link: `Session: ${currentSession}`
+        map_link: sessionStr
       });
 
       // Update local feed
-      setScanFeed(prev => [{ name: userName, time: timeStr, session: currentSession }, ...prev].slice(0, 50));
+      setScanFeed(prev => [{ name: userName, time: timeStr, session: currentSession }, ...prev].slice(0, 100));
+      setStatus('เช็คอินสำเร็จ!');
       
       // Auto-clear success modal after 3 seconds
       setTimeout(() => {
@@ -210,6 +234,7 @@ export default function FaceScanner({ onBack }: FaceScannerProps) {
 
     } catch (err) {
       console.error(err);
+      setStatus('เกิดข้อผิดพลาดในการบันทึก');
       setMatchingUser(null);
       setIsProcessing(false);
     }
@@ -270,10 +295,10 @@ export default function FaceScanner({ onBack }: FaceScannerProps) {
   }
 
   return (
-    <div className="flex flex-col lg:flex-row gap-8 w-full max-w-7xl lg:h-[80vh] animate-in fade-in duration-700 p-4 lg:p-0">
+    <div className="flex flex-col lg:flex-row gap-4 xl:gap-8 w-full h-screen lg:h-screen animate-in fade-in duration-700 p-2 lg:p-6 overflow-hidden bg-black lg:bg-transparent">
       
       {/* LEFT: Scanner Section */}
-      <div className="flex-1 flex flex-col bg-slate-900/40 backdrop-blur-2xl rounded-[40px] border border-white/10 overflow-hidden relative shadow-2xl h-[60vh] lg:h-auto">
+      <div className="flex-[3] flex flex-col bg-slate-900/40 backdrop-blur-2xl rounded-[32px] lg:rounded-[48px] border border-white/10 overflow-hidden relative shadow-2xl h-[60vh] lg:h-full">
         <div className="p-6 lg:p-8 flex items-center justify-between bg-white/5 border-b border-white/5">
           <div className="flex items-center gap-4">
             <div className="w-12 h-12 bg-blue-600 rounded-2xl flex items-center justify-center shadow-lg shadow-blue-600/20">
@@ -310,11 +335,34 @@ export default function FaceScanner({ onBack }: FaceScannerProps) {
           </div>
         </div>
 
-        <div className="flex-1 relative bg-black">
-          <video ref={videoRef} autoPlay muted playsInline className="w-full h-full object-cover opacity-80" style={{ transform: 'scaleX(-1)' }} />
+        <div className="flex-1 relative bg-black overflow-hidden group">
+          {/* Focused Video Preview */}
+          <video 
+            ref={videoRef} 
+            autoPlay 
+            muted 
+            playsInline 
+            className="absolute inset-0 w-full h-full object-cover opacity-90 transition-opacity duration-700 group-hover:opacity-100" 
+            style={{ transform: 'scaleX(-1)' }} 
+          />
+          
+          {/* Subtle Overlay Pattern */}
+          <div className="absolute inset-0 bg-[radial-gradient(circle_at_center,transparent_0%,rgba(0,0,0,0.4)_100%)] pointer-events-none" />
+          
+          {/* Scanner Aiming Bracket */}
+          {isCameraOpen && !matchingUser && (
+            <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+              <div className="w-64 h-64 lg:w-96 lg:h-96 border-2 border-white/20 rounded-[60px] relative animate-pulse">
+                <div className="absolute top-0 left-0 w-12 h-12 border-t-4 border-l-4 border-blue-500 rounded-tl-3xl" />
+                <div className="absolute top-0 right-0 w-12 h-12 border-t-4 border-r-4 border-blue-500 rounded-tr-3xl" />
+                <div className="absolute bottom-0 left-0 w-12 h-12 border-b-4 border-l-4 border-blue-500 rounded-bl-3xl" />
+                <div className="absolute bottom-0 right-0 w-12 h-12 border-b-4 border-r-4 border-blue-500 rounded-br-3xl" />
+              </div>
+            </div>
+          )}
           
           {!isCameraOpen && (
-            <div className="absolute inset-0 flex items-center justify-center flex-col gap-6 p-6 text-center">
+            <div className="absolute inset-0 flex items-center justify-center flex-col gap-6 p-6 text-center z-10">
               <div className="w-24 h-24 bg-blue-600/20 rounded-full flex items-center justify-center border border-blue-500/30 animate-pulse">
                 <Camera size={48} className="text-blue-400" />
               </div>
@@ -334,7 +382,7 @@ export default function FaceScanner({ onBack }: FaceScannerProps) {
           )}
 
           {currentSession === 'CLOSED' && !adminOverride && isCameraOpen && (
-            <div className="absolute inset-0 bg-black/80 backdrop-blur-md flex items-center justify-center p-12 text-center">
+            <div className="absolute inset-0 bg-black/80 backdrop-blur-md flex items-center justify-center p-12 text-center z-10">
               <div>
                 <Clock size={80} className="text-red-500 mx-auto mb-6" />
                 <h3 className="text-3xl font-black text-white mb-2">อยู่นอกเวลาสแกนอัตโนมัติ</h3>
@@ -342,22 +390,44 @@ export default function FaceScanner({ onBack }: FaceScannerProps) {
               </div>
             </div>
           )}
-        </div>
 
-        {isCameraOpen && (
-          <div className="absolute bottom-8 left-8 right-8 flex justify-between items-center">
-             <button onClick={stopCamera} className="bg-slate-800/80 hover:bg-red-900/80 backdrop-blur-md text-white/60 hover:text-white px-6 py-3 rounded-xl text-xs font-bold transition-all border border-white/5">
-              หยุดระบบ
-            </button>
-            <div className="bg-blue-600/20 backdrop-blur-md border border-blue-500/30 px-4 py-2 rounded-full text-[10px] font-black text-blue-400 uppercase tracking-widest animate-pulse">
-               Scanning...
+          {/* New Bottom Status Indicator Bar */}
+          {isCameraOpen && (
+            <div className="absolute bottom-0 left-0 right-0 p-6 lg:p-10 bg-gradient-to-t from-black via-black/80 to-transparent z-20">
+              <div className="flex flex-col lg:flex-row items-center justify-between gap-6">
+                <div className="flex-1 flex items-center gap-6">
+                  <div className={`w-4 h-4 rounded-full animate-ping shrink-0 ${
+                    status.includes('สำเร็จ') ? 'bg-green-500' : 
+                    status.includes('ไม่พบ') || status.includes('ไปแล้ว') ? 'bg-red-500' : 'bg-blue-500'
+                  }`} />
+                  <div className="space-y-1">
+                    <p className={`text-4xl lg:text-6xl font-black tracking-tighter uppercase italic leading-none ${
+                      status.includes('สำเร็จ') ? 'text-green-500' : 
+                      status.includes('ไม่พบ') || status.includes('ไปแล้ว') ? 'text-red-500' : 'text-white'
+                    }`}>
+                      {status.includes('เชิญคนถัดไป') ? 'READY TO SCAN' : 
+                       status.includes('พบข้อมูลการสแกน') ? 'ALREADY SCANNED' : 
+                       status.includes('ไม่พบรายชื่อ') ? 'UNKNOWN FACE' : status.split('...')[0]}
+                    </p>
+                    <p className="text-sm lg:text-xl font-bold text-slate-400 tracking-wide">
+                      {status}
+                    </p>
+                  </div>
+                </div>
+                
+                <div className="flex items-center gap-4">
+                  <button onClick={stopCamera} className="bg-white/5 hover:bg-red-600/20 text-slate-500 hover:text-red-500 px-6 py-3 rounded-2xl text-xs font-black transition-all border border-white/5 uppercase tracking-widest">
+                    Stop System
+                  </button>
+                </div>
+              </div>
             </div>
-          </div>
-        )}
+          )}
+        </div>
       </div>
 
       {/* RIGHT: Feed Section (Visible on all screens) */}
-      <div className="flex w-full lg:w-96 flex-col bg-slate-900/40 backdrop-blur-2xl rounded-[40px] border border-white/10 overflow-hidden shadow-2xl h-[40vh] lg:h-auto">
+      <div className="flex w-full lg:w-80 xl:w-96 flex-col bg-slate-900/40 backdrop-blur-2xl rounded-[32px] lg:rounded-[48px] border border-white/10 overflow-hidden shadow-2xl h-[35vh] lg:h-full">
         <div className="p-8 flex items-center justify-between bg-white/5 border-b border-white/5">
           <div className="flex items-center gap-3">
              <UserCheck className="text-green-400" />

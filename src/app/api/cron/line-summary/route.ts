@@ -30,20 +30,28 @@ export async function GET(req: NextRequest) {
       .order("time", { ascending: true });
 
     if (period === "morning") {
-      // Fetch all records between 07:00 AM and 10:00 AM
-      query = query.gte("time", "07:00").lte("time", "10:00");
+      // Fetch all records between 07:00 AM and 10:05 AM (buffer for 10:00:59)
+      query = query.gte("time", "07:00").lte("time", "10:05");
     } else if (period === "afternoon") {
-      // Fetch all records between 12:45 PM and 14:30 PM
-      query = query.gte("time", "12:45").lte("time", "14:30");
+      // Fetch all records between 12:45 PM and 14:35 PM (buffer for 14:30:59)
+      query = query.gte("time", "12:45").lte("time", "14:35");
     }
     // If period is 'test', it will fetch all records for today because no additional filters are applied
 
     const { data, error } = await query;
 
-    if (error) throw error;
+    if (error) {
+      console.error("Supabase Error:", error);
+      throw error;
+    }
+
+    console.log(`Fetched ${data?.length || 0} records for ${period} on ${today}`);
 
     if (!data || data.length === 0) {
-      return NextResponse.json({ message: `No attendance found for ${period} on ${today}` });
+      return NextResponse.json({ 
+        success: false,
+        message: `No attendance found for ${period} on ${today}` 
+      });
     }
 
     // De-duplicate by name, keeping only the earliest entry for each person
@@ -57,6 +65,7 @@ export async function GET(req: NextRequest) {
       }
     }
 
+    console.log(`Sending summary for ${uniqueAttendances.length} unique persons`);
     const summaryPeriod: "morning" | "afternoon" = period === "afternoon" ? "afternoon" : "morning";
     await sendLineSummary(uniqueAttendances, summaryPeriod);
 

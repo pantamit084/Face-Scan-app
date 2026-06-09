@@ -1,23 +1,26 @@
 import { Attendance } from "@/types";
 
 const CHANNEL_ACCESS_TOKEN = process.env.LINE_CHANNEL_ACCESS_TOKEN;
-const GROUP_CHAT_ID = process.env.Group_chat_id;
+const GROUP_CHAT_ID = process.env.GROUP_CHAT_ID || process.env.Group_chat_id;
 
 export async function sendLineSummary(attendances: Attendance[], period: "morning" | "afternoon") {
-  if (!CHANNEL_ACCESS_TOKEN || !GROUP_CHAT_ID) {
-    console.error("Missing Line credentials");
-    return;
+  if (!CHANNEL_ACCESS_TOKEN) {
+    throw new Error("Missing LINE_CHANNEL_ACCESS_TOKEN");
+  }
+  if (!GROUP_CHAT_ID) {
+    throw new Error("Missing GROUP_CHAT_ID or Group_chat_id");
   }
 
   const periodText = period === "morning" ? "ภาคเช้า" : "ภาคบ่าย";
-  const today = new Date().toLocaleDateString("th-TH", {
-    year: "numeric",
-    month: "long",
-    day: "numeric",
-  });
+  const today = new Intl.DateTimeFormat('th-TH', {
+    year: 'numeric',
+    month: 'long',
+    day: 'numeric',
+    timeZone: 'Asia/Bangkok'
+  }).format(new Date());
 
-  // Chunk attendances into pages of 15
-  const chunkSize = 15;
+  // Chunk attendances into pages of 25 (Increased from 15 to save quota)
+  const chunkSize = 25;
   const chunks: Attendance[][] = [];
   for (let i = 0; i < attendances.length; i += chunkSize) {
     chunks.push(attendances.slice(i, i + chunkSize));
@@ -25,13 +28,13 @@ export async function sendLineSummary(attendances: Attendance[], period: "mornin
 
   // Max 12 bubbles per carousel according to Line API limits
   const carouselChunks: Attendance[][][] = [];
-  for (let i = 0; i < chunks.length; i += 10) { // Using 10 bubbles per carousel for safety
-    carouselChunks.push(chunks.slice(i, i + 10));
+  for (let i = 0; i < chunks.length; i += 12) { 
+    carouselChunks.push(chunks.slice(i, i + 12));
   }
 
   for (const [carouselIndex, carousel] of carouselChunks.entries()) {
     const bubbles = carousel.map((chunk, bubbleIndex) => {
-      const pageNum = carouselIndex * 10 + bubbleIndex + 1;
+      const pageNum = carouselIndex * 12 + bubbleIndex + 1;
       return {
         type: "bubble",
         header: {
@@ -56,6 +59,7 @@ export async function sendLineSummary(attendances: Attendance[], period: "mornin
         body: {
           type: "box",
           layout: "vertical",
+          spacing: "xs", // Added tighter spacing
           contents: chunk.map((att, idx) => ({
             type: "box",
             layout: "horizontal",
@@ -63,27 +67,26 @@ export async function sendLineSummary(attendances: Attendance[], period: "mornin
               {
                 type: "text",
                 text: `${(pageNum - 1) * chunkSize + idx + 1}.`,
-                size: "sm",
+                size: "xxs", // Slightly smaller
                 flex: 1,
                 color: "#666666",
               },
               {
                 type: "text",
                 text: att.name,
-                size: "sm",
-                flex: 6,
+                size: "xs", // Slightly smaller
+                flex: 7,
                 weight: "bold",
               },
               {
                 type: "text",
                 text: att.time,
-                size: "xs",
+                size: "xxs", // Slightly smaller
                 flex: 3,
                 align: "end",
                 color: "#999999",
               },
             ],
-            margin: "sm",
           })),
         },
       };
